@@ -11,37 +11,43 @@ const MATERIAL_TEXTURES := {
 	[
 		preload("res://assets/materials/forest_floor_albedo.png"),
 		preload("res://assets/materials/forest_floor_normal.png"),
-		preload("res://assets/materials/forest_floor_roughness.png")
+		preload("res://assets/materials/forest_floor_roughness.png"),
+		preload("res://assets/materials/forest_floor_ao.png")
 	],
 	"bark":
 	[
 		preload("res://assets/materials/bark_albedo.png"),
 		preload("res://assets/materials/bark_normal.png"),
-		preload("res://assets/materials/bark_roughness.png")
+		preload("res://assets/materials/bark_roughness.png"),
+		preload("res://assets/materials/bark_ao.png")
 	],
 	"canopy":
 	[
 		preload("res://assets/materials/canopy_albedo.png"),
 		preload("res://assets/materials/canopy_normal.png"),
-		preload("res://assets/materials/canopy_roughness.png")
+		preload("res://assets/materials/canopy_roughness.png"),
+		preload("res://assets/materials/canopy_ao.png")
 	],
 	"granite":
 	[
 		preload("res://assets/materials/granite_albedo.png"),
 		preload("res://assets/materials/granite_normal.png"),
-		preload("res://assets/materials/granite_roughness.png")
+		preload("res://assets/materials/granite_roughness.png"),
+		preload("res://assets/materials/granite_ao.png")
 	],
 	"weathered_wood":
 	[
 		preload("res://assets/materials/weathered_wood_albedo.png"),
 		preload("res://assets/materials/weathered_wood_normal.png"),
-		preload("res://assets/materials/weathered_wood_roughness.png")
+		preload("res://assets/materials/weathered_wood_roughness.png"),
+		preload("res://assets/materials/weathered_wood_ao.png")
 	],
 	"water":
 	[
 		preload("res://assets/materials/water_albedo.png"),
 		preload("res://assets/materials/water_normal.png"),
-		preload("res://assets/materials/water_roughness.png")
+		preload("res://assets/materials/water_roughness.png"),
+		preload("res://assets/materials/water_ao.png")
 	]
 }
 var player: WildernessPlayer
@@ -63,6 +69,7 @@ var _sky_material: ShaderMaterial
 var _water_material: StandardMaterial3D
 var _grass_instances: MultiMeshInstance3D
 var _foliage_materials: Array[StandardMaterial3D] = []
+var _mesh_vertex_cursor := 0
 var _forest_instances: Array[MultiMeshInstance3D] = []
 
 
@@ -72,6 +79,7 @@ func _ready() -> void:
 	_setup_environment()
 	_generate_terrain()
 	_generate_forest()
+	_generate_litter()
 	_generate_understory()
 	_generate_resources()
 	_build_player()
@@ -153,6 +161,9 @@ func _setup_environment() -> void:
 	env.adjustment_saturation = 1.04
 	env.glow_enabled = true
 	env.glow_intensity = 0.28
+	env.ssao_enabled = true
+	env.ssao_radius = 1.5
+	env.ssao_intensity = 1.35
 	env.ssr_enabled = true
 	env.ssr_max_steps = 48
 	env.fog_enabled = true
@@ -188,8 +199,8 @@ func _update_sky() -> void:
 func _generate_terrain() -> void:
 	var mesh := PlaneMesh.new()
 	mesh.size = Vector2(320, 320)
-	mesh.subdivide_width = 180
-	mesh.subdivide_depth = 180
+	mesh.subdivide_width = 320
+	mesh.subdivide_depth = 320
 	var arrays := mesh.get_mesh_arrays()
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals := PackedVector3Array()
@@ -240,33 +251,24 @@ func _generate_terrain() -> void:
 
 func _generate_forest() -> void:
 	_forest_instances.clear()
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.14
-	trunk_mesh.bottom_radius = 0.27
-	trunk_mesh.height = 4.5
-	var trunk_material := _pbr_material("bark", Vector3(1.0, 5.0, 1.0))
-	trunk_mesh.material = trunk_material
-	var broadleaf := SphereMesh.new()
-	broadleaf.radius = 2.0
-	broadleaf.height = 5.5
-	var conifer := CylinderMesh.new()
-	conifer.top_radius = 0.04
-	conifer.bottom_radius = 1.75
-	conifer.height = 5.4
-	var tall_canopy := CapsuleMesh.new()
-	tall_canopy.radius = 1.35
-	tall_canopy.height = 5.8
-	var canopy_meshes: Array[Mesh] = [broadleaf, conifer, tall_canopy]
+	var species_count := 3
 	var leaf_colors := [Color("294538"), Color("354c3c"), Color("405542"), Color("52634a")]
 	_foliage_materials.clear()
 	for leaf_color in leaf_colors:
 		_foliage_materials.append(
 			_pbr_material("canopy", Vector3(2.0, 2.0, 2.0), false, leaf_color)
 		)
-	var trunk_transforms: Array[Transform3D] = []
-	var crown_groups: Array = []
-	for group_index in range(canopy_meshes.size() * _foliage_materials.size()):
-		crown_groups.append([])
+	var bark_meshes: Array[Mesh] = []
+	var canopy_meshes: Array[Mesh] = []
+	for species in range(species_count):
+		bark_meshes.append(_build_branching_tree_mesh(species))
+		canopy_meshes.append(_build_tree_canopy_mesh(species))
+	var trunk_groups: Array = []
+	var canopy_groups: Array = []
+	for species in range(species_count):
+		trunk_groups.append([])
+	for group_index in range(species_count * _foliage_materials.size()):
+		canopy_groups.append([])
 	var tree_collisions := StaticBody3D.new()
 	tree_collisions.name = "ForestTrunkCollisions"
 	for i in range(900):
@@ -276,14 +278,12 @@ func _generate_forest() -> void:
 			continue
 		var ground := _ground_height(x, z)
 		var scale := _rng.randf_range(0.78, 1.55)
-		var angle := _rng.randf_range(0.0, TAU)
-		var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
-		trunk_transforms.append(Transform3D(basis, Vector3(x, ground + 2.25 * scale, z)))
-		var species := _rng.randi_range(0, canopy_meshes.size() - 1)
+		var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * scale)
+		var tree_transform := Transform3D(basis, Vector3(x, ground, z))
+		var species := _rng.randi_range(0, species_count - 1)
 		var color_index := _rng.randi_range(0, _foliage_materials.size() - 1)
-		var crown_height: float = [4.9, 4.9, 5.0][species]
-		var crown_transform := Transform3D(basis, Vector3(x, ground + crown_height * scale, z))
-		crown_groups[species * _foliage_materials.size() + color_index].append(crown_transform)
+		trunk_groups[species].append(tree_transform)
+		canopy_groups[species * _foliage_materials.size() + color_index].append(tree_transform)
 		var collision := CollisionShape3D.new()
 		var trunk_shape := CylinderShape3D.new()
 		trunk_shape.radius = 0.25
@@ -292,35 +292,302 @@ func _generate_forest() -> void:
 		collision.scale = Vector3.ONE * scale
 		collision.position = Vector3(x, ground + 2.2 * scale, z)
 		tree_collisions.add_child(collision)
-	var trunk_multimesh := MultiMesh.new()
-	trunk_multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	trunk_multimesh.mesh = trunk_mesh
-	trunk_multimesh.instance_count = trunk_transforms.size()
-	for index in range(trunk_transforms.size()):
-		trunk_multimesh.set_instance_transform(index, trunk_transforms[index])
-	var trunks := MultiMeshInstance3D.new()
-	trunks.name = "InstancedTreeTrunks"
-	trunks.multimesh = trunk_multimesh
-	add_child(trunks)
-	_forest_instances.append(trunks)
-	for species in range(canopy_meshes.size()):
+	for species in range(species_count):
+		var bark_batch := _make_multimesh_batch(bark_meshes[species], trunk_groups[species])
+		if bark_batch:
+			bark_batch.name = "BranchingTreeBark_%d" % species
+			bark_batch.material_override = _pbr_material("bark", Vector3(1.0, 5.0, 1.0))
+			add_child(bark_batch)
+			_forest_instances.append(bark_batch)
 		for color_index in range(_foliage_materials.size()):
-			var transforms: Array = crown_groups[species * _foliage_materials.size() + color_index]
-			if transforms.is_empty():
-				continue
-			var canopy := MultiMesh.new()
-			canopy.transform_format = MultiMesh.TRANSFORM_3D
-			canopy.mesh = canopy_meshes[species]
-			canopy.instance_count = transforms.size()
-			for index in range(transforms.size()):
-				canopy.set_instance_transform(index, transforms[index])
-			var crowns := MultiMeshInstance3D.new()
-			crowns.name = "InstancedCanopy_%d_%d" % [species, color_index]
-			crowns.multimesh = canopy
-			crowns.material_override = _foliage_materials[color_index]
-			add_child(crowns)
-			_forest_instances.append(crowns)
+			var transforms: Array = canopy_groups[species * _foliage_materials.size() + color_index]
+			var canopy_batch := _make_multimesh_batch(canopy_meshes[species], transforms)
+			if canopy_batch:
+				canopy_batch.name = "TreeCanopy_%d_%d" % [species, color_index]
+				canopy_batch.material_override = _foliage_materials[color_index]
+				add_child(canopy_batch)
+				_forest_instances.append(canopy_batch)
 	add_child(tree_collisions)
+
+
+func _generate_litter() -> void:
+	var rock_mesh := _build_rock_mesh()
+	var rock_transforms: Array[Transform3D] = []
+	for i in range(300):
+		var x := _rng.randf_range(-150.0, 150.0)
+		var z := _rng.randf_range(-150.0, 150.0)
+		if Vector2(x, z).length() < 15.0 or absf(x + 72.0) < 7.0:
+			continue
+		var scale := _rng.randf_range(0.35, 1.2)
+		var shape_scale := Vector3(
+			scale * _rng.randf_range(0.75, 1.5),
+			scale * _rng.randf_range(0.38, 0.88),
+			scale * _rng.randf_range(0.7, 1.4)
+		)
+		var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(shape_scale)
+		var position := Vector3(x, _ground_height(x, z) + shape_scale.y * 0.72, z)
+		rock_transforms.append(Transform3D(basis, position))
+	var rocks := _make_multimesh_batch(rock_mesh, rock_transforms)
+	if rocks:
+		rocks.name = "WeatheredBoulderClusters"
+		rocks.visibility_range_end = 170.0
+		rocks.material_override = _pbr_material("granite", Vector3(2.0, 2.0, 2.0), true)
+		add_child(rocks)
+	var fallen_log_mesh := CylinderMesh.new()
+	fallen_log_mesh.top_radius = 0.12
+	fallen_log_mesh.bottom_radius = 0.19
+	fallen_log_mesh.height = 2.8
+	var log_transforms: Array[Transform3D] = []
+	for i in range(54):
+		var x := _rng.randf_range(-145.0, 145.0)
+		var z := _rng.randf_range(-145.0, 145.0)
+		if Vector2(x, z).length() < 15.0 or absf(x + 72.0) < 7.0:
+			continue
+		var ground := _ground_height(x, z)
+		var yaw := _rng.randf_range(0.0, TAU)
+		var rotation := Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, PI * 0.5)
+		var scale := _rng.randf_range(0.65, 1.5)
+		log_transforms.append(
+			Transform3D(rotation.scaled(Vector3.ONE * scale), Vector3(x, ground + 0.14, z))
+		)
+	var fallen_logs := _make_multimesh_batch(fallen_log_mesh, log_transforms)
+	if fallen_logs:
+		fallen_logs.name = "FallenTimber"
+		fallen_logs.visibility_range_end = 190.0
+		fallen_logs.material_override = _pbr_material("bark", Vector3(1.0, 4.0, 1.0))
+		add_child(fallen_logs)
+
+
+func _build_rock_mesh() -> ArrayMesh:
+	var phi := (1.0 + sqrt(5.0)) * 0.5
+	var points: Array[Vector3] = [
+		Vector3(-1, phi, 0),
+		Vector3(1, phi, 0),
+		Vector3(-1, -phi, 0),
+		Vector3(1, -phi, 0),
+		Vector3(0, -1, phi),
+		Vector3(0, 1, phi),
+		Vector3(0, -1, -phi),
+		Vector3(0, 1, -phi),
+		Vector3(phi, 0, -1),
+		Vector3(phi, 0, 1),
+		Vector3(-phi, 0, -1),
+		Vector3(-phi, 0, 1)
+	]
+	var faces: Array = [
+		[0, 11, 5],
+		[0, 5, 1],
+		[0, 1, 7],
+		[0, 7, 10],
+		[0, 10, 11],
+		[1, 5, 9],
+		[5, 11, 4],
+		[11, 10, 2],
+		[10, 7, 6],
+		[7, 1, 8],
+		[3, 9, 4],
+		[3, 4, 2],
+		[3, 2, 6],
+		[3, 6, 8],
+		[3, 8, 9],
+		[4, 9, 5],
+		[2, 4, 11],
+		[6, 2, 10],
+		[8, 6, 7],
+		[9, 8, 1]
+	]
+	for i in range(2):
+		var midpoint_cache := {}
+		var refined: Array = []
+		for face in faces:
+			var a: int = face[0]
+			var b: int = face[1]
+			var c: int = face[2]
+			var ab := _rock_midpoint(points, midpoint_cache, a, b)
+			var bc := _rock_midpoint(points, midpoint_cache, b, c)
+			var ca := _rock_midpoint(points, midpoint_cache, c, a)
+			refined.append([a, ab, ca])
+			refined.append([b, bc, ab])
+			refined.append([c, ca, bc])
+			refined.append([ab, bc, ca])
+		faces = refined
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 56321
+	var displaced: Array[Vector3] = []
+	for point in points:
+		displaced.append(point.normalized() * rng.randf_range(0.84, 1.13))
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for face in faces:
+		for index in face:
+			var point: Vector3 = displaced[index]
+			tool.set_uv(
+				Vector2(
+					atan2(point.z, point.x) / TAU + 0.5, asin(point.y / point.length()) / PI + 0.5
+				)
+			)
+			tool.add_vertex(point)
+	tool.generate_normals()
+	return tool.commit()
+
+
+func _rock_midpoint(points: Array[Vector3], cache: Dictionary, first: int, second: int) -> int:
+	var low := mini(first, second)
+	var high := maxi(first, second)
+	var key := "%d:%d" % [low, high]
+	if cache.has(key):
+		return int(cache[key])
+	var index := points.size()
+	points.append((points[first] + points[second]).normalized())
+	cache[key] = index
+	return index
+
+
+func _build_branching_tree_mesh(species: int) -> ArrayMesh:
+	_mesh_vertex_cursor = 0
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var heights := [12.0, 15.0, 13.0]
+	var height: float = heights[species]
+	var top_radius: float = [0.09, 0.055, 0.075][species]
+	_append_branch_segment(tool, Vector3.ZERO, Vector3(0.0, height, 0.0), 0.48, top_radius, 12)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4781 + species * 193
+	var branch_count := [16, 36, 13][species]
+	for branch_index in range(branch_count):
+		var t := 0.18 + float(branch_index % 8) / 9.0
+		if species == 1:
+			t = 0.16 + float(branch_index / 6) * 0.115
+		var y := height * clampf(t, 0.12, 0.91)
+		var theta := float(branch_index) * 2.39996 + rng.randf_range(-0.24, 0.24)
+		var slope := 0.48 if species != 1 else 0.30
+		var direction := Vector3(cos(theta), slope, sin(theta)).normalized()
+		var length := rng.randf_range(1.4, 3.1) if species != 1 else rng.randf_range(1.3, 2.5)
+		var start := Vector3(sin(y * 0.17) * 0.11, y, cos(y * 0.14) * 0.09)
+		var end := start + direction * length
+		var radius := 0.12 * (1.0 - t * 0.5)
+		_append_branch_segment(tool, start, end, radius, radius * 0.22, 7)
+		if species != 1:
+			for fork in range(2):
+				var fork_t := 0.42 + float(fork) * 0.24
+				var fork_start := start.lerp(end, fork_t)
+				var fork_dir := (
+					(direction + Vector3(0.0, 0.55, float(fork) * 0.5 - 0.25)).normalized()
+				)
+				_append_branch_segment(
+					tool, fork_start, fork_start + fork_dir * length * 0.42, radius * 0.55, 0.012, 6
+				)
+	for root_index in range(7):
+		var theta := TAU * float(root_index) / 7.0
+		var root_end := Vector3(cos(theta) * 1.15, 0.035, sin(theta) * 1.15)
+		_append_branch_segment(tool, Vector3(0.0, 0.48, 0.0), root_end, 0.22, 0.025, 7)
+	tool.generate_normals()
+	return tool.commit()
+
+
+func _append_branch_segment(
+	tool: SurfaceTool,
+	start: Vector3,
+	finish: Vector3,
+	radius_start: float,
+	radius_end: float,
+	sides: int
+) -> void:
+	var axis := (finish - start).normalized()
+	var right := axis.cross(Vector3.UP)
+	if right.length_squared() < 0.001:
+		right = Vector3.RIGHT
+	right = right.normalized()
+	var forward := axis.cross(right).normalized()
+	var first_vertex := _mesh_vertex_cursor
+	_mesh_vertex_cursor += sides * 2
+	for ring in range(2):
+		var center := start if ring == 0 else finish
+		var radius := radius_start if ring == 0 else radius_end
+		for side in range(sides):
+			var angle := TAU * float(side) / float(sides)
+			var radial := right * cos(angle) + forward * sin(angle)
+			tool.set_uv(Vector2(float(side) / float(sides), float(ring)))
+			tool.add_vertex(center + radial * radius)
+	for side in range(sides):
+		var a := first_vertex + side
+		var b := first_vertex + (side + 1) % sides
+		var c := first_vertex + sides + side
+		var d := first_vertex + sides + (side + 1) % sides
+		tool.add_index(a)
+		tool.add_index(b)
+		tool.add_index(c)
+		tool.add_index(b)
+		tool.add_index(d)
+		tool.add_index(c)
+
+
+func _build_tree_canopy_mesh(species: int) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var leaf_cluster := SphereMesh.new()
+	leaf_cluster.radius = 1.0
+	leaf_cluster.height = 2.0
+	leaf_cluster.radial_segments = 9
+	leaf_cluster.rings = 5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8137 + species * 211
+	if species == 0:
+		for tier in range(4):
+			var tier_y := 6.4 + float(tier) * 1.35
+			var tier_radius := 1.85 - float(tier) * 0.20
+			var clusters := 7 if tier < 3 else 5
+			for i in range(clusters):
+				var angle := TAU * float(i) / float(clusters) + float(tier) * 0.34
+				var center := Vector3(
+					cos(angle) * tier_radius,
+					tier_y + rng.randf_range(-0.35, 0.35),
+					sin(angle) * tier_radius
+				)
+				var size := rng.randf_range(0.95, 1.30)
+				var transform := Transform3D(
+					Basis.IDENTITY.scaled(Vector3(size, size * 0.78, size)), center
+				)
+				tool.append_from(leaf_cluster, 0, transform)
+	elif species == 1:
+		for tier in range(9):
+			var tier_y := 2.4 + float(tier) * 1.45
+			var tier_radius := 2.25 * (1.0 - float(tier) / 10.0)
+			for i in range(6):
+				var angle := TAU * float(i) / 6.0 + float(tier) * 0.53
+				var center := Vector3(
+					cos(angle) * tier_radius * 0.58, tier_y, sin(angle) * tier_radius * 0.58
+				)
+				var scale := Vector3(tier_radius * 0.52, 0.58, tier_radius * 0.52)
+				tool.append_from(leaf_cluster, 0, Transform3D(Basis.IDENTITY.scaled(scale), center))
+	else:
+		for tier in range(5):
+			var tier_y := 6.0 + float(tier) * 1.35
+			var cluster_count := 6 if tier < 4 else 4
+			for i in range(cluster_count):
+				var angle := TAU * float(i) / float(cluster_count) + float(tier) * 0.42
+				var radius := 1.05 + rng.randf_range(-0.18, 0.18)
+				var center := Vector3(cos(angle) * radius, tier_y, sin(angle) * radius)
+				var scale := Vector3(0.95, 1.15, 0.95)
+				tool.append_from(leaf_cluster, 0, Transform3D(Basis.IDENTITY.scaled(scale), center))
+	tool.generate_normals()
+	return tool.commit()
+
+
+func _make_multimesh_batch(mesh: Mesh, transforms: Array) -> MultiMeshInstance3D:
+	if transforms.is_empty():
+		return null
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = mesh
+	multimesh.instance_count = transforms.size()
+	for index in range(transforms.size()):
+		multimesh.set_instance_transform(index, transforms[index])
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = multimesh
+	instance.visibility_range_end = 280.0
+	instance.custom_aabb = AABB(Vector3(-160, -12, -160), Vector3(320, 50, 320))
+	return instance
 
 
 func _generate_understory() -> void:
@@ -354,6 +621,7 @@ func _generate_understory() -> void:
 	_grass_instances = MultiMeshInstance3D.new()
 	_grass_instances.multimesh = multimesh
 	_grass_instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grass_instances.visibility_range_end = 92.0
 	_grass_instances.custom_aabb = AABB(Vector3(-160, -12, -160), Vector3(320, 48, 320))
 	add_child(_grass_instances)
 
@@ -414,7 +682,7 @@ func _add_landmarks() -> void:
 	water.mesh = pm
 	water.position = Vector3(38, 1.3, 0)
 	water.rotation_degrees.y = 8
-	_water_material = _pbr_material("water", Vector3(4.0, 30.0, 1.0), true)
+	_water_material = _pbr_material("water", Vector3(4.0, 30.0, 1.0))
 	_water_material.metallic = 0.24
 	_water_material.roughness = 0.12
 	_water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -606,6 +874,7 @@ func set_graphics_quality(quality: String) -> void:
 		"Low":
 			_sun.shadow_enabled = false
 			settings.volumetric_fog_enabled = false
+			settings.ssao_enabled = false
 			settings.ssr_enabled = false
 			settings.glow_enabled = false
 			_grass_instances.multimesh.visible_instance_count = 650
@@ -614,6 +883,7 @@ func set_graphics_quality(quality: String) -> void:
 			_sun.shadow_enabled = true
 			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			settings.volumetric_fog_enabled = false
+			settings.ssao_enabled = true
 			settings.ssr_enabled = false
 			settings.glow_enabled = true
 			_grass_instances.multimesh.visible_instance_count = 1300
@@ -623,6 +893,7 @@ func set_graphics_quality(quality: String) -> void:
 			_sun.shadow_enabled = true
 			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			settings.volumetric_fog_enabled = true
+			settings.ssao_enabled = true
 			settings.ssr_enabled = true
 			settings.glow_enabled = true
 			_grass_instances.multimesh.visible_instance_count = (
@@ -658,6 +929,10 @@ func _pbr_material(
 	material.normal_scale = 0.48
 	material.roughness_texture = maps[2] as Texture2D
 	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	material.ao_texture = maps[3] as Texture2D
+	material.ao_enabled = true
+	material.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	material.ao_light_affect = 0.55
 	material.albedo_color = tint
 	material.roughness = 0.82
 	material.uv1_scale = uv_scale
@@ -670,9 +945,22 @@ func _ground_height(x: float, z: float) -> float:
 	var rolling_hills := (
 		sin(x * 0.025 + 1.2) * 2.6 + cos(z * 0.033) * 2.0 + sin((x + z) * 0.014) * 5.0
 	)
-	var mountain_ridge := maxf(0.0, 1.0 - absf(x + 72.0) / 48.0) * 20.0
+	var ridge_mask := maxf(0.0, 1.0 - absf(x + 72.0) / 58.0)
+	var ridge_noise := sin(z * 0.047 + sin(x * 0.036) * 1.4) * 2.4
+	var rock_ribbing := pow(1.0 - absf(sin(x * 0.081 + sin(z * 0.052) * 1.7)), 2.0) * 2.8
+	var mountain_ridge := ridge_mask * (19.0 + ridge_noise + rock_ribbing)
+	var drainage_cuts := sin(z * 0.12 + cos(x * 0.065) * 1.2) * ridge_mask * 0.65
+	var fine_erosion := (
+		(sin(x * 0.17 + cos(z * 0.09) * 0.8) + sin(z * 0.23 + x * 0.045) * 0.55) * 0.32
+	)
 	var river_valley := maxf(0.0, 1.0 - absf(x - 38.0) / 13.0)
-	return rolling_hills + mountain_ridge - river_valley * (5.0 + 3.0 * river_valley)
+	return (
+		rolling_hills
+		+ mountain_ridge
+		+ drainage_cuts
+		+ fine_erosion
+		- river_valley * (5.0 + 3.0 * river_valley)
+	)
 
 
 func show_message(text: String) -> void:

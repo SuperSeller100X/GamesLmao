@@ -52,10 +52,12 @@ def make_material(name: str, seed: int, style: str) -> None:
     albedo_rows: list[bytes] = []
     normal_rows: list[bytes] = []
     rough_rows: list[bytes] = []
+    height_grid: list[list[float]] = []
     for py in range(SIZE):
         albedo = bytearray()
         normal = bytearray()
         rough = bytearray()
+        height_row: list[float] = []
         v = py / SIZE
         for px in range(SIZE):
             u = px / SIZE
@@ -101,12 +103,28 @@ def make_material(name: str, seed: int, style: str) -> None:
             normal.extend((round((nx / length * 0.5 + 0.5) * 255), round((ny / length * 0.5 + 0.5) * 255), round((nz / length * 0.5 + 0.5) * 255)))
             albedo.extend(max(0, min(255, round(c))) for c in color)
             rough.append(max(0, min(255, round(r * 255))))
+            height_row.append(height)
+        height_grid.append(height_row)
         albedo_rows.append(bytes(albedo))
         normal_rows.append(bytes(normal))
         rough_rows.append(bytes(rough))
+    ao_rows: list[bytes] = []
+    offsets = ((-3, 0), (3, 0), (0, -3), (0, 3), (-2, -2), (-2, 2), (2, -2), (2, 2))
+    for y in range(SIZE):
+        ao = bytearray()
+        for x in range(SIZE):
+            center = height_grid[y][x]
+            neighbor_lift = 0.0
+            for dx, dy in offsets:
+                neighbor = height_grid[(y + dy) % SIZE][(x + dx) % SIZE]
+                neighbor_lift += max(0.0, neighbor - center)
+            cavity = neighbor_lift / len(offsets)
+            ao.append(max(128, min(255, round((0.96 - cavity * 8.0) * 255))))
+        ao_rows.append(bytes(ao))
     png(OUT / f"{name}_albedo.png", SIZE, SIZE, 3, albedo_rows)
     png(OUT / f"{name}_normal.png", SIZE, SIZE, 3, normal_rows)
     png(OUT / f"{name}_roughness.png", SIZE, SIZE, 1, rough_rows)
+    png(OUT / f"{name}_ao.png", SIZE, SIZE, 1, ao_rows)
 
 
 def make_grass_card() -> None:
