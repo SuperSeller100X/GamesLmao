@@ -10,6 +10,7 @@ var _crosshair: Label
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_hud()
 	world.survival.stats_changed.connect(_update_stats)
 	world.survival.condition_changed.connect(show_message)

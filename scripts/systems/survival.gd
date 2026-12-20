@@ -1,5 +1,5 @@
-extends Node
 class_name Survival
+extends Node
 
 signal stats_changed(stats: Dictionary)
 signal condition_changed(message: String)

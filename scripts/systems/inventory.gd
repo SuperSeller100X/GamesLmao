@@ -1,5 +1,5 @@
-extends Node
 class_name SurvivalInventory
+extends Node
 
 signal changed
 const CAPACITY := 24
@@ -13,7 +13,7 @@ var recipes := {
 
 
 func add_item(item: String, amount: int = 1) -> bool:
-	if item.is_empty() or total_items() >= CAPACITY:
+	if item.is_empty() or amount <= 0 or total_items() + amount > CAPACITY:
 		return false
 	items[item] = int(items.get(item, 0)) + amount
 	changed.emit()

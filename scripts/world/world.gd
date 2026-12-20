@@ -3,10 +3,11 @@ extends Node3D
 const PlayerScript = preload("res://scripts/player/player.gd")
 const SurvivalScript = preload("res://scripts/systems/survival.gd")
 const InventoryScript = preload("res://scripts/systems/inventory.gd")
+const ResourceNodeScript = preload("res://scripts/world/resource_node.gd")
 var player: WildernessPlayer
 var survival: Survival
 var inventory: SurvivalInventory
-var hud: Control
+var hud
 var _time := 0.32
 var _weather_timer := 0.0
 var _rain := false
@@ -196,9 +197,9 @@ func _generate_resources() -> void:
 			continue
 		var d: Dictionary = data[i % data.size()]
 		var node := Area3D.new()
-		node.set_script(preload("res://scripts/world/resource_node.gd"))
-		node.display_name = d.name
-		node.item_name = d.item
+		node.set_script(ResourceNodeScript)
+		node.set("display_name", d.name)
+		node.set("item_name", d.item)
 		node.position = Vector3(x, _ground_height(x, z) + 0.35, z)
 		var mesh := MeshInstance3D.new()
 		var shape_mesh: Mesh
@@ -227,7 +228,7 @@ func _generate_resources() -> void:
 
 
 func _add_landmarks() -> void:
-	# Creek bed with reflective, gently animated water shader material.
+	# Creek bed with a reflective static water surface.
 	var water := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(10, 180)
@@ -262,9 +263,9 @@ func _add_landmarks() -> void:
 	cabin.add_child(roof)
 	var cabin_area := Area3D.new()
 	cabin_area.position = Vector3(0, 1.0, 3.0)
-	cabin_area.set_script(preload("res://scripts/world/resource_node.gd"))
-	cabin_area.display_name = "Abandoned cabin"
-	cabin_area.item_name = "Cabin Supplies"
+	cabin_area.set_script(ResourceNodeScript)
+	cabin_area.set("display_name", "Abandoned cabin")
+	cabin_area.set("item_name", "Cabin Supplies")
 	cabin_area.add_child(wall.duplicate())
 	var cs := CollisionShape3D.new()
 	var ss := SphereShape3D.new()

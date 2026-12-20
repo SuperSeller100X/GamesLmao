@@ -1,5 +1,5 @@
-extends CharacterBody3D
 class_name WildernessPlayer
+extends CharacterBody3D
 
 @export var walk_speed := 4.2
 @export var run_speed := 6.5
