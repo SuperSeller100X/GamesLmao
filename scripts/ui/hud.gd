@@ -220,6 +220,19 @@ func _show_pause() -> void:
 	subtitle.text = "Take a moment. The forest keeps its own time."
 	subtitle.add_theme_color_override("font_color", Color("c5cbbf"))
 	box.add_child(subtitle)
+	var quality := OptionButton.new()
+	quality.add_item("Graphics: Low")
+	quality.add_item("Graphics: Balanced")
+	quality.add_item("Graphics: High")
+	match world.graphics_quality:
+		"Low":
+			quality.select(0)
+		"Balanced":
+			quality.select(1)
+		_:
+			quality.select(2)
+	quality.item_selected.connect(_select_graphics_quality)
+	box.add_child(quality)
 	var resume := Button.new()
 	resume.text = "RESUME  ·  ESC"
 	resume.pressed.connect(toggle_pause)
@@ -237,6 +250,12 @@ func _show_pause() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	box.add_child(quit)
 	panel.visible = true
+
+
+func _select_graphics_quality(index: int) -> void:
+	var quality: String = ["Low", "Balanced", "High"][index]
+	world.set_graphics_quality(quality)
+	show_message("Graphics preset: " + quality)
 
 
 func show_message(text: String) -> void:

@@ -4,10 +4,51 @@ const PlayerScript = preload("res://scripts/player/player.gd")
 const SurvivalScript = preload("res://scripts/systems/survival.gd")
 const InventoryScript = preload("res://scripts/systems/inventory.gd")
 const ResourceNodeScript = preload("res://scripts/world/resource_node.gd")
+const SKY_SHADER = preload("res://shaders/sky_atmosphere.gdshader")
+const GRASS_CARD_TEXTURE = preload("res://assets/materials/grass_cards.png")
+const MATERIAL_TEXTURES := {
+	"forest_floor":
+	[
+		preload("res://assets/materials/forest_floor_albedo.png"),
+		preload("res://assets/materials/forest_floor_normal.png"),
+		preload("res://assets/materials/forest_floor_roughness.png")
+	],
+	"bark":
+	[
+		preload("res://assets/materials/bark_albedo.png"),
+		preload("res://assets/materials/bark_normal.png"),
+		preload("res://assets/materials/bark_roughness.png")
+	],
+	"canopy":
+	[
+		preload("res://assets/materials/canopy_albedo.png"),
+		preload("res://assets/materials/canopy_normal.png"),
+		preload("res://assets/materials/canopy_roughness.png")
+	],
+	"granite":
+	[
+		preload("res://assets/materials/granite_albedo.png"),
+		preload("res://assets/materials/granite_normal.png"),
+		preload("res://assets/materials/granite_roughness.png")
+	],
+	"weathered_wood":
+	[
+		preload("res://assets/materials/weathered_wood_albedo.png"),
+		preload("res://assets/materials/weathered_wood_normal.png"),
+		preload("res://assets/materials/weathered_wood_roughness.png")
+	],
+	"water":
+	[
+		preload("res://assets/materials/water_albedo.png"),
+		preload("res://assets/materials/water_normal.png"),
+		preload("res://assets/materials/water_roughness.png")
+	]
+}
 var player: WildernessPlayer
 var survival: Survival
 var inventory: SurvivalInventory
 var hud
+var graphics_quality := "High"
 var _time := 0.32
 var _weather_timer := 0.0
 var _rain := false
@@ -18,6 +59,11 @@ var _campfires: Array[Node3D] = []
 var _rng := RandomNumberGenerator.new()
 var _sun: DirectionalLight3D
 var _environment: WorldEnvironment
+var _sky_material: ShaderMaterial
+var _water_material: StandardMaterial3D
+var _grass_instances: MultiMeshInstance3D
+var _foliage_materials: Array[StandardMaterial3D] = []
+var _forest_instances: Array[MultiMeshInstance3D] = []
 
 
 func _ready() -> void:
@@ -26,6 +72,7 @@ func _ready() -> void:
 	_setup_environment()
 	_generate_terrain()
 	_generate_forest()
+	_generate_understory()
 	_generate_resources()
 	_build_player()
 	survival = SurvivalScript.new()
@@ -36,6 +83,7 @@ func _ready() -> void:
 	add_child(inventory)
 	_build_hud()
 	_add_landmarks()
+	set_graphics_quality(graphics_quality)
 
 
 func _process(delta: float) -> void:
@@ -43,6 +91,11 @@ func _process(delta: float) -> void:
 		return
 	_time = fmod(_time + delta / 720.0, 1.0)
 	_update_sky()
+	if _water_material:
+		var offset := _water_material.uv1_offset
+		offset.x = fposmod(offset.x + delta * 0.012, 1.0)
+		offset.y = fposmod(offset.y + delta * 0.006, 1.0)
+		_water_material.uv1_offset = offset
 	_weather_timer += delta
 	if _weather_timer > 190.0:
 		_weather_timer = 0.0
@@ -87,18 +140,21 @@ func _setup_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("456982")
-	sky_mat.sky_horizon_color = Color("b8c7bf")
-	sky_mat.ground_bottom_color = Color("252e2c")
-	sky_mat.ground_horizon_color = Color("a6b2a8")
-	sky_mat.sun_angle_max = 18.0
-	sky.sky_material = sky_mat
+	_sky_material = ShaderMaterial.new()
+	_sky_material.shader = SKY_SHADER
+	sky.sky_material = _sky_material
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.04
+	env.glow_enabled = true
+	env.glow_intensity = 0.28
+	env.ssr_enabled = true
+	env.ssr_max_steps = 48
 	env.fog_enabled = true
 	env.fog_light_color = Color("a6b8b6")
 	env.fog_density = 0.0035
@@ -124,6 +180,9 @@ func _update_sky() -> void:
 	_sun.light_energy = daylight * 1.65
 	_sun.light_color = Color("ffb879").lerp(Color("fff5e5"), clampf(daylight * 2.0, 0.0, 1.0))
 	_environment.environment.ambient_light_energy = lerpf(0.14, 0.65, daylight)
+	if _sky_material:
+		_sky_material.set_shader_parameter("day_factor", daylight)
+		_sky_material.set_shader_parameter("sun_direction", _sun.global_basis.z.normalized())
 
 
 func _generate_terrain() -> void:
@@ -150,15 +209,15 @@ func _generate_terrain() -> void:
 			. normalized()
 		)
 		normals[i] = normal
-		var ground_color := Color("56664e").lerp(
-			Color("77776b"), clampf((point.y - 11.0) / 17.0, 0.0, 0.7)
+		var tint := Color(0.88, 0.90, 0.80).lerp(
+			Color(0.82, 0.80, 0.72), clampf((point.y - 11.0) / 17.0, 0.0, 0.7)
 		)
 		if absf(point.x - 38.0) < 8.0:
-			ground_color = ground_color.lerp(Color("655d4d"), 0.22)
+			tint = tint.lerp(Color(0.72, 0.70, 0.60), 0.25)
 		if normal.y < 0.82:
-			ground_color = ground_color.lerp(Color("77766e"), 0.48)
+			tint = tint.lerp(Color(0.76, 0.75, 0.70), 0.42)
 		var variation := 0.96 + 0.04 * sin(point.x * 0.47 + point.z * 0.39)
-		colors[i] = ground_color * variation
+		colors[i] = tint * variation
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
@@ -167,10 +226,8 @@ func _generate_terrain() -> void:
 	var body := StaticBody3D.new()
 	var terrain_visual := MeshInstance3D.new()
 	terrain_visual.mesh = terrain
-	var terrain_material := StandardMaterial3D.new()
-	terrain_material.albedo_color = Color.WHITE
+	var terrain_material := _pbr_material("forest_floor", Vector3(32, 32, 32), true)
 	terrain_material.vertex_color_use_as_albedo = true
-	terrain_material.roughness = 1.0
 	terrain_visual.material_override = terrain_material
 	body.add_child(terrain_visual)
 	var collision := CollisionShape3D.new()
@@ -182,46 +239,123 @@ func _generate_terrain() -> void:
 
 
 func _generate_forest() -> void:
-	var trunk_material := _mat(Color("44372a"), 0.95)
+	_forest_instances.clear()
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.14
+	trunk_mesh.bottom_radius = 0.27
+	trunk_mesh.height = 4.5
+	var trunk_material := _pbr_material("bark", Vector3(1.0, 5.0, 1.0))
+	trunk_mesh.material = trunk_material
+	var broadleaf := SphereMesh.new()
+	broadleaf.radius = 2.0
+	broadleaf.height = 5.5
+	var conifer := CylinderMesh.new()
+	conifer.top_radius = 0.04
+	conifer.bottom_radius = 1.75
+	conifer.height = 5.4
+	var tall_canopy := CapsuleMesh.new()
+	tall_canopy.radius = 1.35
+	tall_canopy.height = 5.8
+	var canopy_meshes: Array[Mesh] = [broadleaf, conifer, tall_canopy]
 	var leaf_colors := [Color("294538"), Color("354c3c"), Color("405542"), Color("52634a")]
-	for i in range(360):
-		var x := _rng.randf_range(-145, 145)
-		var z := _rng.randf_range(-145, 145)
-		if Vector2(x, z).length() < 13.0 or absf(x + 72) < 12:
-			continue
-		var height := _ground_height(x, z)
-		var scale := _rng.randf_range(0.78, 1.55)
-		var tree := Node3D.new()
-		tree.position = Vector3(x, height, z)
-		var trunk := MeshInstance3D.new()
-		var trunk_mesh := CylinderMesh.new()
-		trunk_mesh.top_radius = 0.14 * scale
-		trunk_mesh.bottom_radius = 0.27 * scale
-		trunk_mesh.height = 4.5 * scale
-		trunk.mesh = trunk_mesh
-		trunk.position.y = trunk_mesh.height * 0.5
-		trunk.material_override = trunk_material
-		tree.add_child(trunk)
-		var crown := MeshInstance3D.new()
-		var crown_mesh := SphereMesh.new()
-		crown_mesh.radius = 2.0 * scale
-		crown_mesh.height = 5.5 * scale
-		crown.mesh = crown_mesh
-		crown.position.y = 4.9 * scale
-		crown.material_override = _mat(
-			leaf_colors[_rng.randi_range(0, leaf_colors.size() - 1)], 0.92
+	_foliage_materials.clear()
+	for leaf_color in leaf_colors:
+		_foliage_materials.append(
+			_pbr_material("canopy", Vector3(2.0, 2.0, 2.0), false, leaf_color)
 		)
-		tree.add_child(crown)
-		var trunk_body := StaticBody3D.new()
-		var trunk_collision := CollisionShape3D.new()
+	var trunk_transforms: Array[Transform3D] = []
+	var crown_groups: Array = []
+	for group_index in range(canopy_meshes.size() * _foliage_materials.size()):
+		crown_groups.append([])
+	var tree_collisions := StaticBody3D.new()
+	tree_collisions.name = "ForestTrunkCollisions"
+	for i in range(900):
+		var x := _rng.randf_range(-150.0, 150.0)
+		var z := _rng.randf_range(-150.0, 150.0)
+		if Vector2(x, z).length() < 12.0 or absf(x + 72.0) < 9.0:
+			continue
+		var ground := _ground_height(x, z)
+		var scale := _rng.randf_range(0.78, 1.55)
+		var angle := _rng.randf_range(0.0, TAU)
+		var basis := Basis(Vector3.UP, angle).scaled(Vector3.ONE * scale)
+		trunk_transforms.append(Transform3D(basis, Vector3(x, ground + 2.25 * scale, z)))
+		var species := _rng.randi_range(0, canopy_meshes.size() - 1)
+		var color_index := _rng.randi_range(0, _foliage_materials.size() - 1)
+		var crown_height: float = [4.9, 4.9, 5.0][species]
+		var crown_transform := Transform3D(basis, Vector3(x, ground + crown_height * scale, z))
+		crown_groups[species * _foliage_materials.size() + color_index].append(crown_transform)
+		var collision := CollisionShape3D.new()
 		var trunk_shape := CylinderShape3D.new()
-		trunk_shape.radius = 0.26 * scale
-		trunk_shape.height = 4.4 * scale
-		trunk_collision.shape = trunk_shape
-		trunk_collision.position.y = trunk_shape.height * 0.5
-		trunk_body.add_child(trunk_collision)
-		tree.add_child(trunk_body)
-		add_child(tree)
+		trunk_shape.radius = 0.25
+		trunk_shape.height = 4.4
+		collision.shape = trunk_shape
+		collision.scale = Vector3.ONE * scale
+		collision.position = Vector3(x, ground + 2.2 * scale, z)
+		tree_collisions.add_child(collision)
+	var trunk_multimesh := MultiMesh.new()
+	trunk_multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	trunk_multimesh.mesh = trunk_mesh
+	trunk_multimesh.instance_count = trunk_transforms.size()
+	for index in range(trunk_transforms.size()):
+		trunk_multimesh.set_instance_transform(index, trunk_transforms[index])
+	var trunks := MultiMeshInstance3D.new()
+	trunks.name = "InstancedTreeTrunks"
+	trunks.multimesh = trunk_multimesh
+	add_child(trunks)
+	_forest_instances.append(trunks)
+	for species in range(canopy_meshes.size()):
+		for color_index in range(_foliage_materials.size()):
+			var transforms: Array = crown_groups[species * _foliage_materials.size() + color_index]
+			if transforms.is_empty():
+				continue
+			var canopy := MultiMesh.new()
+			canopy.transform_format = MultiMesh.TRANSFORM_3D
+			canopy.mesh = canopy_meshes[species]
+			canopy.instance_count = transforms.size()
+			for index in range(transforms.size()):
+				canopy.set_instance_transform(index, transforms[index])
+			var crowns := MultiMeshInstance3D.new()
+			crowns.name = "InstancedCanopy_%d_%d" % [species, color_index]
+			crowns.multimesh = canopy
+			crowns.material_override = _foliage_materials[color_index]
+			add_child(crowns)
+			_forest_instances.append(crowns)
+	add_child(tree_collisions)
+
+
+func _generate_understory() -> void:
+	var grass_mesh := QuadMesh.new()
+	grass_mesh.size = Vector2(0.82, 1.0)
+	var grass_material := StandardMaterial3D.new()
+	grass_material.albedo_texture = GRASS_CARD_TEXTURE
+	grass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	grass_material.alpha_scissor_threshold = 0.42
+	grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	grass_material.roughness = 1.0
+	grass_mesh.material = grass_material
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = grass_mesh
+	multimesh.instance_count = 1800
+	var placed := 0
+	while placed < multimesh.instance_count:
+		var x := _rng.randf_range(-150.0, 150.0)
+		var z := _rng.randf_range(-150.0, 150.0)
+		if Vector2(x, z).length() < 12.0 or absf(x + 72.0) < 8.0:
+			continue
+		var height := _rng.randf_range(0.45, 1.15)
+		var width := _rng.randf_range(0.65, 1.35)
+		var basis := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(
+			Vector3(width, height, width)
+		)
+		var position := Vector3(x, _ground_height(x, z) + height * 0.5, z)
+		multimesh.set_instance_transform(placed, Transform3D(basis, position))
+		placed += 1
+	_grass_instances = MultiMeshInstance3D.new()
+	_grass_instances.multimesh = multimesh
+	_grass_instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grass_instances.custom_aabb = AABB(Vector3(-160, -12, -160), Vector3(320, 48, 320))
+	add_child(_grass_instances)
 
 
 func _generate_resources() -> void:
@@ -256,7 +390,12 @@ func _generate_resources() -> void:
 			sphere.height = 0.9
 			shape_mesh = sphere
 		mesh.mesh = shape_mesh
-		mesh.material_override = _mat(d.color, 0.85)
+		if d.item == "Firewood":
+			mesh.material_override = _pbr_material("bark", Vector3(1.0, 2.0, 1.0))
+		elif d.item == "Stone":
+			mesh.material_override = _pbr_material("granite", Vector3(2.0, 2.0, 2.0), true)
+		else:
+			mesh.material_override = _pbr_material("canopy", Vector3(1.5, 1.5, 1.5), false, d.color)
 		mesh.position.y = 0.25
 		node.add_child(mesh)
 		var collision := CollisionShape3D.new()
@@ -275,13 +414,12 @@ func _add_landmarks() -> void:
 	water.mesh = pm
 	water.position = Vector3(38, 1.3, 0)
 	water.rotation_degrees.y = 8
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color("385d63")
-	wm.metallic = 0.18
-	wm.roughness = 0.16
-	wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wm.albedo_color.a = 0.84
-	water.material_override = wm
+	_water_material = _pbr_material("water", Vector3(4.0, 30.0, 1.0), true)
+	_water_material.metallic = 0.24
+	_water_material.roughness = 0.12
+	_water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_water_material.albedo_color.a = 0.86
+	water.material_override = _water_material
 	add_child(water)
 	var water_access := Area3D.new()
 	water_access.set_script(ResourceNodeScript)
@@ -296,7 +434,7 @@ func _add_landmarks() -> void:
 	add_child(water_access)
 	var cabin := Node3D.new()
 	cabin.position = Vector3(-26, _ground_height(-26, -18), -18)
-	var wood := _mat(Color("594938"), 0.98)
+	var wood := _pbr_material("weathered_wood", Vector3(2.0, 2.0, 2.0))
 	var wall := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(5.5, 3.0, 4.5)
@@ -304,12 +442,49 @@ func _add_landmarks() -> void:
 	wall.position.y = 1.5
 	wall.material_override = wood
 	cabin.add_child(wall)
+	var door := MeshInstance3D.new()
+	var door_mesh := BoxMesh.new()
+	door_mesh.size = Vector3(0.95, 2.15, 0.12)
+	door.mesh = door_mesh
+	door.position = Vector3(0.25, 1.08, 2.29)
+	door.material_override = _pbr_material(
+		"weathered_wood", Vector3(1.0, 3.0, 1.0), false, Color("9a805d")
+	)
+	cabin.add_child(door)
+	var door_handle := MeshInstance3D.new()
+	var handle_mesh := SphereMesh.new()
+	handle_mesh.radius = 0.045
+	handle_mesh.height = 0.09
+	door_handle.mesh = handle_mesh
+	door_handle.position = Vector3(-0.08, 1.08, 2.38)
+	var handle_material := StandardMaterial3D.new()
+	handle_material.albedo_color = Color("b2a47c")
+	handle_material.metallic = 0.55
+	handle_material.roughness = 0.32
+	door_handle.material_override = handle_material
+	cabin.add_child(door_handle)
+	var glass_material := StandardMaterial3D.new()
+	glass_material.albedo_color = Color("526a6b")
+	glass_material.metallic = 0.12
+	glass_material.roughness = 0.24
+	for window_x in [-1.75, 1.75]:
+		var window := MeshInstance3D.new()
+		var window_mesh := BoxMesh.new()
+		window_mesh.size = Vector3(0.88, 0.7, 0.08)
+		window.mesh = window_mesh
+		window.position = Vector3(window_x, 1.95, 2.3)
+		window.material_override = glass_material
+		cabin.add_child(window)
+		_add_box(cabin, Vector3(0.98, 0.10, 0.12), Vector3(window_x, 1.55, 2.32), wood)
+		_add_box(cabin, Vector3(0.98, 0.10, 0.12), Vector3(window_x, 2.35, 2.32), wood)
+		_add_box(cabin, Vector3(0.10, 0.9, 0.12), Vector3(window_x - 0.44, 1.95, 2.32), wood)
+		_add_box(cabin, Vector3(0.10, 0.9, 0.12), Vector3(window_x + 0.44, 1.95, 2.32), wood)
 	var roof := MeshInstance3D.new()
 	var roof_mesh := PrismMesh.new()
 	roof_mesh.size = Vector3(6.3, 2.4, 5.4)
 	roof.mesh = roof_mesh
 	roof.position.y = 4.0
-	roof.material_override = _mat(Color("35352f"), 0.92)
+	roof.material_override = _pbr_material("weathered_wood", Vector3(2.5, 2.5, 2.5))
 	cabin.add_child(roof)
 	var cabin_area := Area3D.new()
 	cabin_area.position = Vector3(0, 1.0, 3.0)
@@ -335,14 +510,14 @@ func _add_ruined_shelter() -> void:
 	wall_mesh.size = Vector3(4.2, 2.4, 3.8)
 	wall.mesh = wall_mesh
 	wall.position.y = 1.2
-	wall.material_override = _mat(Color("514638"), 1.0)
+	wall.material_override = _pbr_material("weathered_wood", Vector3(2.0, 2.0, 2.0))
 	shelter.add_child(wall)
 	var roof := MeshInstance3D.new()
 	var roof_mesh := PrismMesh.new()
 	roof_mesh.size = Vector3(4.8, 1.8, 4.4)
 	roof.mesh = roof_mesh
 	roof.position = Vector3(0.0, 3.0, 0.0)
-	roof.material_override = _mat(Color("34332e"), 1.0)
+	roof.material_override = _pbr_material("weathered_wood", Vector3(2.5, 2.5, 2.5))
 	shelter.add_child(roof)
 	var supplies := Area3D.new()
 	supplies.set_script(ResourceNodeScript)
@@ -365,7 +540,7 @@ func deploy_campfire() -> bool:
 	spot.y = _ground_height(spot.x, spot.z)
 	fire.global_position = spot
 	add_child(fire)
-	var rock_material := _mat(Color("716d62"), 0.9)
+	var rock_material := _pbr_material("granite", Vector3(2.0, 2.0, 2.0), true)
 	for i in range(8):
 		var angle := TAU * float(i) / 8.0
 		var rock := MeshInstance3D.new()
@@ -384,7 +559,7 @@ func deploy_campfire() -> bool:
 	log.mesh = log_mesh
 	log.rotation.z = PI * 0.5
 	log.position.y = 0.18
-	log.material_override = _mat(Color("503a29"), 1.0)
+	log.material_override = _pbr_material("bark", Vector3(1.0, 2.0, 1.0))
 	fire.add_child(log)
 	var ember := MeshInstance3D.new()
 	var ember_mesh := SphereMesh.new()
@@ -423,10 +598,71 @@ func _build_hud() -> void:
 	add_child(hud)
 
 
-func _mat(color: Color, rough: float) -> StandardMaterial3D:
+func set_graphics_quality(quality: String) -> void:
+	graphics_quality = quality
+	var settings: Environment = _environment.environment
+	var forest_ratio := 1.0
+	match quality:
+		"Low":
+			_sun.shadow_enabled = false
+			settings.volumetric_fog_enabled = false
+			settings.ssr_enabled = false
+			settings.glow_enabled = false
+			_grass_instances.multimesh.visible_instance_count = 650
+			forest_ratio = 0.62
+		"Balanced":
+			_sun.shadow_enabled = true
+			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			settings.volumetric_fog_enabled = false
+			settings.ssr_enabled = false
+			settings.glow_enabled = true
+			_grass_instances.multimesh.visible_instance_count = 1300
+			forest_ratio = 0.84
+		_:
+			graphics_quality = "High"
+			_sun.shadow_enabled = true
+			_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			settings.volumetric_fog_enabled = true
+			settings.ssr_enabled = true
+			settings.glow_enabled = true
+			_grass_instances.multimesh.visible_instance_count = (
+				_grass_instances.multimesh.instance_count
+			)
+	for instance in _forest_instances:
+		instance.multimesh.visible_instance_count = int(
+			instance.multimesh.instance_count * forest_ratio
+		)
+
+
+func _add_box(
+	parent: Node3D, size: Vector3, local_position: Vector3, surface: Material
+) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	instance.mesh = mesh
+	instance.position = local_position
+	instance.material_override = surface
+	parent.add_child(instance)
+	return instance
+
+
+func _pbr_material(
+	material_name: String, uv_scale: Vector3, triplanar: bool = false, tint: Color = Color.WHITE
+) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = rough
+	var maps: Array = MATERIAL_TEXTURES[material_name]
+	material.albedo_texture = maps[0] as Texture2D
+	material.normal_texture = maps[1] as Texture2D
+	material.normal_enabled = true
+	material.normal_scale = 0.48
+	material.roughness_texture = maps[2] as Texture2D
+	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	material.albedo_color = tint
+	material.roughness = 0.82
+	material.uv1_scale = uv_scale
+	material.uv1_triplanar = triplanar
+	material.uv1_triplanar_sharpness = 2.4
 	return material
 
 

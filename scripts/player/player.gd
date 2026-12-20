@@ -9,6 +9,8 @@ var is_running := false
 var world
 var camera: Camera3D
 var ray: RayCast3D
+var _capsule: CapsuleShape3D
+var _collision: CollisionShape3D
 var _standing_height := 1.75
 var _bob := 0.0
 var _exhausted := false
@@ -22,6 +24,8 @@ func _ready() -> void:
 func _build_body() -> void:
 	var col := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
+	_collision = col
+	_capsule = capsule
 	capsule.radius = 0.34
 	capsule.height = _standing_height
 	col.shape = capsule
@@ -72,9 +76,8 @@ func _physics_process(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0, speed * 5 * delta)
 		velocity.z = move_toward(velocity.z, 0, speed * 5 * delta)
 	move_and_slide()
-	var shape := $CollisionShape3D.shape as CapsuleShape3D
-	shape.height = 1.12 if crouched else _standing_height
-	$CollisionShape3D.position.y = shape.height * 0.5
+	_capsule.height = 1.12 if crouched else _standing_height
+	_collision.position.y = _capsule.height * 0.5
 	camera.get_parent().position.y = 1.58 if not crouched else 1.0
 	_bob += delta * (11.0 if is_running else 7.0) if input.length() > 0.1 else 0.0
 	camera.position.y = (
