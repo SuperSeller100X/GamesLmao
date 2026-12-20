@@ -22,8 +22,6 @@ func _process(delta: float) -> void:
 	_tick = 0.0
 	hunger = maxf(0.0, hunger - 0.10 * dt)
 	thirst = maxf(0.0, thirst - 0.17 * dt)
-	fatigue = minf(100.0, fatigue + (0.018 if stamina < 35 else 0.009) * dt)
-	stamina = minf(100.0, stamina + (0.7 if stamina >= 35 else 0.3) * dt)
 	if hunger < 12 or thirst < 10 or body_temperature < 35.0 or body_temperature > 39.0:
 		health = maxf(0.0, health - 0.20 * dt)
 	stats_changed.emit(snapshot())
@@ -56,6 +54,30 @@ func consume(item: String) -> bool:
 			return false
 	stats_changed.emit(snapshot())
 	return true
+
+
+func update_exertion(sprinting: bool, delta: float) -> void:
+	if sprinting:
+		stamina = maxf(0.0, stamina - 12.0 * delta)
+		fatigue = minf(100.0, fatigue + 0.035 * delta)
+	else:
+		stamina = minf(100.0, stamina + 14.0 * delta)
+		fatigue = maxf(0.0, fatigue - 0.012 * delta)
+
+
+func use_bandage() -> bool:
+	if health >= 100.0 and injuries.is_empty():
+		return false
+	health = minf(100.0, health + 35.0)
+	if not injuries.is_empty():
+		injuries.pop_front()
+	stats_changed.emit(snapshot())
+	return true
+
+
+func drink_from_creek() -> void:
+	thirst = minf(100.0, thirst + 28.0)
+	stats_changed.emit(snapshot())
 
 
 func warm(amount: float) -> void:

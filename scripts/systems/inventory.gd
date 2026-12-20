@@ -4,12 +4,7 @@ extends Node
 signal changed
 const CAPACITY := 24
 var items: Dictionary = {"Water": 1, "Berries": 2, "Firewood": 2, "Stone": 1, "Plant Fiber": 1}
-var recipes := {
-	"Stone Axe": {"Stone": 2, "Plant Fiber": 2, "Firewood": 1},
-	"Campfire": {"Stone": 3, "Firewood": 4},
-	"Bandage": {"Plant Fiber": 3},
-	"Fishing Spear": {"Firewood": 2, "Stone": 1, "Plant Fiber": 1}
-}
+var recipes := {"Campfire": {"Stone": 3, "Firewood": 4}, "Bandage": {"Plant Fiber": 3}}
 
 
 func add_item(item: String, amount: int = 1) -> bool:
@@ -21,7 +16,7 @@ func add_item(item: String, amount: int = 1) -> bool:
 
 
 func remove_item(item: String, amount: int = 1) -> bool:
-	if int(items.get(item, 0)) < amount:
+	if amount <= 0 or int(items.get(item, 0)) < amount:
 		return false
 	items[item] -= amount
 	if items[item] <= 0:
@@ -45,6 +40,9 @@ func craft(recipe: String) -> bool:
 		if int(items.get(item, 0)) < int(costs[item]):
 			return false
 	for item in costs:
-		remove_item(item, int(costs[item]))
-	add_item(recipe)
+		items[item] -= int(costs[item])
+		if items[item] <= 0:
+			items.erase(item)
+	items[recipe] = int(items.get(recipe, 0)) + 1
+	changed.emit()
 	return true

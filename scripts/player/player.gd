@@ -11,6 +11,7 @@ var camera: Camera3D
 var ray: RayCast3D
 var _standing_height := 1.75
 var _bob := 0.0
+var _exhausted := false
 
 
 func _ready() -> void:
@@ -56,7 +57,13 @@ func _physics_process(delta: float) -> void:
 	crouched = Input.is_action_pressed("crouch")
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-	is_running = Input.is_action_pressed("sprint") and not crouched and input.length() > 0.1
+	var wants_to_run := Input.is_action_pressed("sprint") and not crouched and input.length() > 0.1
+	if world and world.survival:
+		if world.survival.stamina <= 0.0:
+			_exhausted = true
+		elif world.survival.stamina >= 18.0:
+			_exhausted = false
+	is_running = wants_to_run and not _exhausted
 	var speed := (run_speed if is_running else walk_speed) * (0.52 if crouched else 1.0)
 	if direction.length_squared() > 0.0001:
 		velocity.x = direction.x * speed
@@ -73,8 +80,8 @@ func _physics_process(delta: float) -> void:
 	camera.position.y = (
 		sin(_bob) * 0.035 if input.length() > 0.1 else lerpf(camera.position.y, 0.0, delta * 5.0)
 	)
-	if world and world.survival and is_running:
-		world.survival.stamina = maxf(0.0, world.survival.stamina - 12.0 * delta)
+	if world and world.survival:
+		world.survival.update_exertion(is_running, delta)
 
 
 func interact() -> String:

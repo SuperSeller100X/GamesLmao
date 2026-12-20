@@ -143,10 +143,10 @@ func _show_inventory() -> void:
 	_refresh_inventory()
 	var actions := HBoxContainer.new()
 	box.add_child(actions)
-	for item in ["Water", "Berries"]:
+	for item in ["Water", "Berries", "Bandage", "Campfire"]:
 		var button := Button.new()
 		button.text = "USE " + item.to_upper()
-		button.pressed.connect(_consume.bind(item))
+		button.pressed.connect(_use_item.bind(item))
 		actions.add_child(button)
 	var recipe_title := Label.new()
 	recipe_title.text = "CRAFTING — materials consumed on success"
@@ -177,11 +177,28 @@ func _refresh_inventory() -> void:
 	list.text = "\n".join(lines)
 
 
-func _consume(item: String) -> void:
-	if world.inventory.remove_item(item) and world.survival.consume(item):
-		show_message("Used " + item + ".")
-	else:
+func _use_item(item: String) -> void:
+	if int(world.inventory.items.get(item, 0)) <= 0:
 		show_message("You don't have any " + item + ".")
+		return
+	match item:
+		"Water", "Berries":
+			if not world.survival.consume(item):
+				show_message("You cannot use that right now.")
+				return
+		"Bandage":
+			if not world.survival.use_bandage():
+				show_message("You are not injured.")
+				return
+		"Campfire":
+			if not world.deploy_campfire():
+				show_message("There is no suitable place for a fire.")
+				return
+		_:
+			show_message("That item has no use yet.")
+			return
+	world.inventory.remove_item(item)
+	show_message("Used " + item + ".")
 	_refresh_inventory()
 
 
